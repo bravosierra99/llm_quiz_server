@@ -23,7 +23,7 @@ document.addEventListener('submit', function (e) {
 function focusQuizStage() {
   var stage = document.getElementById('quiz-stage');
   if (!stage) return;
-  var first = stage.querySelector('.choice-list input[type=radio], textarea[name=answer]');
+  var first = stage.querySelector('.choice-list input[type=radio], textarea[name=answer], input.exact-answer');
   if (first) { try { first.focus({ preventScroll: false }); } catch (e) {} }
 }
 document.addEventListener('DOMContentLoaded', focusQuizStage);
@@ -44,3 +44,46 @@ document.addEventListener('keydown', function (e) {
   }
 }, false);
 window.focusQuizStage = focusQuizStage;
+
+// Per-question answer timer. Every quiz question form carries data-timed and a
+// hidden .elapsed-ms field; we stamp the start each time a question renders
+// (first load AND every htmx swap — the quiz never reloads the page) and write
+// the elapsed ms into the field when the answer is submitted (capture phase, so
+// it lands before htmx serializes the form). Drill questions also show a live
+// [data-stopwatch] that counts up and stops on submit.
+var quizTimer = { start: 0, frozen: null, tick: null };
+function startQuizTimer() {
+  if (quizTimer.tick) { clearInterval(quizTimer.tick); quizTimer.tick = null; }
+  var stage = document.getElementById('quiz-stage');
+  if (!stage || !stage.querySelector('form[data-timed]')) return;
+  quizTimer.start = performance.now();
+  quizTimer.frozen = null;
+  var watch = stage.querySelector('[data-stopwatch]');
+  if (watch) {
+    watch.textContent = '0.0s';
+    quizTimer.tick = setInterval(function () {
+      if (!document.body.contains(watch)) { clearInterval(quizTimer.tick); return; }
+      watch.textContent = ((performance.now() - quizTimer.start) / 1000).toFixed(1) + 's';
+    }, 100);
+  }
+}
+function freezeQuizTimer() {
+  if (quizTimer.frozen === null && quizTimer.start) {
+    quizTimer.frozen = Math.round(performance.now() - quizTimer.start);
+  }
+  if (quizTimer.tick) { clearInterval(quizTimer.tick); quizTimer.tick = null; }
+  return quizTimer.frozen;
+}
+document.addEventListener('DOMContentLoaded', startQuizTimer);
+document.addEventListener('htmx:afterSettle', startQuizTimer);
+document.addEventListener('submit', function (e) {
+  var form = e.target;
+  if (!form.matches || !form.matches('form[data-timed]')) return;
+  var ms = freezeQuizTimer();
+  var field = form.querySelector('.elapsed-ms');
+  if (field && ms) field.value = ms;
+  var watch = document.querySelector('#quiz-stage [data-stopwatch]');
+  if (watch && ms) watch.textContent = (ms / 1000).toFixed(1) + 's';
+}, true);
+window.freezeQuizTimer = freezeQuizTimer;
+window.startQuizTimer = startQuizTimer;

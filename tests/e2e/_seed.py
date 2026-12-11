@@ -27,7 +27,9 @@ def main():
         conn.execute("INSERT INTO collection_nodes (collection_id, node_id) VALUES (?, ?)",
                      (cid, stats["subject_id"]))
         qid = conn.execute("SELECT id FROM questions ORDER BY id").fetchone()["id"]
-    print(json.dumps({"root_id": stats["subject_id"], "first_question_id": qid}))
+        drill = conn.execute("SELECT id FROM chapters WHERE name = 'Drill'").fetchone()["id"]
+    print(json.dumps({"root_id": stats["subject_id"], "first_question_id": qid,
+                      "drill_id": drill}))
 
 
 if __name__ == "__main__":

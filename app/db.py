@@ -295,6 +295,16 @@ def init_db():
         # from a fixed column list and would drop a column added before it.
         _add_column_if_missing(conn, "jobs", "request_id", "INTEGER")
         _add_column_if_missing(conn, "study_progress", "hidden_at", "TEXT")
+        # How a `short` question is graded: 'self' = reveal-then-self-grade
+        # flashcard (the original behaviour); 'exact' = typed answer auto-graded
+        # by normalized text match (drills like times tables). A column rather
+        # than a new `type` because questions.type has a CHECK enum that SQLite
+        # can only change by rebuilding the table every other table cascades from.
+        _add_column_if_missing(conn, "questions", "grade_mode",
+                               "TEXT NOT NULL DEFAULT 'self'")
+        # Milliseconds from the question appearing to the answer being submitted
+        # (client-measured; NULL when JS didn't report it). First attempt only.
+        _add_column_if_missing(conn, "answers", "elapsed_ms", "INTEGER")
         _migrate_to_node_tree(conn)
         conn.executescript(INDEXES)
 

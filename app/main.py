@@ -8,6 +8,8 @@ generation, and the quiz loop.
 import json
 import os
 import random
+import re
+from decimal import Decimal
 from datetime import date, datetime, timedelta, UTC
 from urllib.parse import quote, urlencode
 
@@ -752,6 +754,39 @@ def _shuffle_choices(choices, session_id, question_id):
     return out
 
 
+_NUMERIC_RE = re.compile(r"[+-]?\d+(\.\d+)?")
+MAX_ELAPSED_MS = 60 * 60 * 1000  # past an hour it's an abandoned tab, not a time
+
+
+def _norm_exact(text):
+    """Normalize a typed answer for exact grading: collapse whitespace, ignore
+    case and trailing ./!, and compare numbers by value ("56.", "056", "1,000")."""
+    s = " ".join(str(text).split()).casefold().rstrip(".!").strip()
+    t = s.replace(",", "")
+    if _NUMERIC_RE.fullmatch(t):
+        return Decimal(t)
+    return s
+
+
+def _exact_correct(user_answer, q):
+    """True if the typed answer matches the canonical answer or any alternate
+    (an exact-graded question's `choices` holds extra accepted answers)."""
+    given = _norm_exact(user_answer)
+    if given == "":
+        return False
+    accepted = [q["answer"], *jloads(q["choices"])]
+    return any(given == _norm_exact(a) for a in accepted)
+
+
+def _parse_elapsed(raw):
+    """Client-reported ms-to-answer → int, or None if missing/garbage/absurd."""
+    try:
+        ms = int(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return ms if 0 < ms <= MAX_ELAPSED_MS else None
+
+
 @app.get("/quiz/{session_id}/q/{idx}", response_class=HTMLResponse)
 def quiz_question(request: Request, session_id: int, idx: int):
     user, redirect = require_user(request)
@@ -776,7 +811,7 @@ def quiz_question(request: Request, session_id: int, idx: int):
 @app.post("/quiz/{session_id}/q/{idx}")
 def quiz_answer(request: Request, session_id: int, idx: int,
                 answer: str = Form(""), self_correct: str = Form(""),
-                dont_know: str = Form("")):
+                dont_know: str = Form(""), elapsed_ms: str = Form("")):
     user, redirect = require_user(request)
     if redirect:
         return redirect
@@ -794,6 +829,10 @@ def quiz_answer(request: Request, session_id: int, idx: int,
             # explanation) like any other miss.
             is_correct = 0
             user_answer = answer.strip()
+        elif q["type"] == "short" and q.get("grade_mode") == "exact":
+            # Typed drill answer, auto-graded by normalized text match.
+            user_answer = answer.strip()
+            is_correct = 1 if _exact_correct(user_answer, q) else 0
         elif q["type"] == "short":
             # Self-graded flashcard style: the form already revealed the answer.
             is_correct = 1 if self_correct == "yes" else 0
@@ -814,9 +853,12 @@ def quiz_answer(request: Request, session_id: int, idx: int,
                 "WHERE id = ?",
                 (user_answer, is_correct, existing["id"]))
         else:
+            # elapsed_ms is first-attempt only too: the resubmit branch above
+            # leaves it alone.
             conn.execute(
-                "INSERT INTO answers (session_id, question_id, user_answer, is_correct) VALUES (?, ?, ?, ?)",
-                (session_id, q["id"], user_answer, is_correct))
+                "INSERT INTO answers (session_id, question_id, user_answer, is_correct, elapsed_ms) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (session_id, q["id"], user_answer, is_correct, _parse_elapsed(elapsed_ms)))
             # Grade the SESSION OWNER (profiles are switchable on the bare LAN),
             # once, on this first attempt.
             scheduler.grade(conn, session["user_id"], q["id"], bool(is_correct))
@@ -910,7 +952,9 @@ def quiz_results(request: Request, session_id: int):
             return RedirectResponse("/quiz", status_code=303)
         rows = [dict(r) for r in conn.execute("""
             SELECT sq.question_id AS question_id, q.prompt, q.type, q.answer, q.explanation, q.choices,
+                   q.grade_mode,
                    a.user_answer AS user_answer, a.is_correct AS is_correct,
+                   a.elapsed_ms AS elapsed_ms,
                    (a.id IS NOT NULL) AS answered
             FROM session_questions sq
             JOIN questions q ON sq.question_id = q.id
@@ -930,6 +974,8 @@ def quiz_results(request: Request, session_id: int):
     rows.sort(key=lambda r: (2 if not r["answered"] else (0 if not r["is_correct"] else 1)))
     missed_ids = [r["question_id"] for r in rows if r["answered"] and not r["is_correct"]]
     unanswered = sum(1 for r in rows if not r["answered"])
+    timed = [r["elapsed_ms"] for r in rows if r["answered"] and r["elapsed_ms"]]
+    avg_ms = sum(timed) / len(timed) if timed else None
     is_admin = bool(user.get("is_admin"))
     with get_conn() as conn:
         flagged_ids = {r["question_id"] for r in conn.execute(
@@ -941,7 +987,7 @@ def quiz_results(request: Request, session_id: int):
             "SELECT COUNT(*) n FROM jobs WHERE status IN ('pending','running')").fetchone()["n"] if is_admin else 0
     return render(request, "results.html", session=dict(session), rows=rows,
                   correct=correct, total=len(answered), unanswered=unanswered,
-                  missed_ids=missed_ids, is_admin=is_admin, flagged_ids=flagged_ids,
+                  avg_ms=avg_ms, missed_ids=missed_ids, is_admin=is_admin, flagged_ids=flagged_ids,
                   pending_review=pending_review, active_jobs=active_jobs,
                   queued=request.query_params.get("queued"))
 

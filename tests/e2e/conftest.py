@@ -45,6 +45,13 @@ E2E_BANK = {
             {"type": "short", "prompt": "Name a color.", "answer": "Blue",
              "explanation": "Any color works."},
         ]},
+        # Typed, auto-graded drill questions (grade: exact) — own chapter so the
+        # full-loop smoke above still walks exactly Chapter One's four.
+        {"name": "Drill", "questions": [
+            {"type": "short", "grade": "exact", "prompt": "2 × 3 = ?", "answer": "6"},
+            {"type": "short", "grade": "exact", "prompt": "3 × 3 = ?", "answer": "9"},
+            {"type": "short", "grade": "exact", "prompt": "4 × 3 = ?", "answer": "12"},
+        ]},
     ],
 }
 
@@ -54,6 +61,7 @@ class Server:
         self.url = url
         self.root_id = seeded["root_id"]
         self.first_question_id = seeded["first_question_id"]
+        self.drill_id = seeded["drill_id"]
 
 
 @pytest.fixture(scope="session")

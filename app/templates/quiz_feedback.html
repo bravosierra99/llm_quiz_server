@@ -26,6 +26,7 @@
     <p class="muted">You answered: {{ answer.user_answer }}</p>
   {% endif %}
   <p class="answer"><strong>{{ 'Answer' if correct else 'Correct answer' }}:</strong> {{ q.answer }}</p>
+  {% if answer and answer.elapsed_ms %}<p class="muted answer-time">⏱ {{ '%.1f'|format(answer.elapsed_ms / 1000) }}s</p>{% endif %}
   {% if q.explanation %}<p class="muted explanation">{{ q.explanation }}</p>{% endif %}
 </div>
 

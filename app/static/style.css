@@ -374,6 +374,11 @@ table.data tr.group-head:hover td { background: var(--surface-2); }
 .progress { height: 8px; background: var(--surface-2); border-radius: var(--radius-pill); overflow: hidden; margin: .6rem 0 1.2rem; }
 .progress .bar { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: inherit; transition: width .4s var(--ease); }
 .quiz-card .prompt { font-size: 1.2rem; font-weight: 600; line-height: 1.45; margin: .7rem 0 1.3rem; }
+/* Drill (typed, auto-graded) questions: big prompt, big input, live stopwatch. */
+.quiz-card .prompt-drill { font-size: 2.4rem; text-align: center; font-variant-numeric: tabular-nums; }
+.exact-answer { font-size: 2rem; text-align: center; max-width: 12rem; margin: 0 auto; display: block; }
+.stopwatch { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--muted); }
+.answer-time { font-variant-numeric: tabular-nums; }
 .choice-list { display: flex; flex-direction: column; gap: .65rem; }
 .choice-option {
   display: flex; align-items: center; gap: .7rem; padding: .85rem 1rem;

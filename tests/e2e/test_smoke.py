@@ -72,3 +72,34 @@ def test_tutor_ask_round_trip_degrades_gracefully(kid_page, server):
     expect(page.locator(".tutor-pending")).to_have_count(0)  # not stuck on Thinking…
     expect(page.locator(".tutor-empty")).to_be_hidden()
     expect(page.locator('#tutor-form button[type="submit"]')).to_be_enabled()
+
+
+def test_drill_typed_answers_are_timed_across_swaps(kid_page, server):
+    """Exact-graded drill: the input is focused, Enter submits, correct answers
+    swap straight to the next question (htmx), and EVERY answer — not just the
+    first page load — reports its own elapsed time to the server."""
+    page = kid_page
+    page.goto("/quiz")  # establish the session cookie before the raw POST
+    r = page.request.post("/quiz/start", form={
+        "chapter_ids": str(server.drill_id), "num_questions": "3", "order": "ordered"},
+        max_redirects=0)
+    loc = r.headers["location"]
+    sid = re.match(r"/quiz/(\d+)/q/0$", loc).group(1)
+    page.goto(loc)
+    answers = {"2 × 3 = ?": "6", "3 × 3 = ?": "9", "4 × 3 = ?": "12"}
+    for i in range(3):
+        expect(page).to_have_url(re.compile(rf"/quiz/{sid}/q/{i}$"))
+        box = page.locator("input.exact-answer")
+        expect(box).to_be_focused()
+        page.wait_for_timeout(250)  # let the stopwatch run a little
+        expect(page.locator("[data-stopwatch]")).not_to_have_text("0.0s")
+        prompt = page.locator("h2.prompt").inner_text()
+        page.keyboard.type(answers[prompt])
+        page.keyboard.press("Enter")
+    expect(page).to_have_url(re.compile(rf"/quiz/{sid}/results$"))
+    expect(page.locator("#score")).to_have_text("3/3")
+    expect(page.locator("#avg-time")).to_be_visible()
+    # Each row shows its own time (≥0.2s given the waits above).
+    times = page.locator(".result-row .answer-time").all_inner_texts()
+    assert len(times) == 3
+    assert all(float(t.rstrip("s")) >= 0.2 for t in times), times

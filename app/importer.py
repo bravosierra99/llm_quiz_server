@@ -16,7 +16,9 @@ Bank JSON schema — arbitrary depth via recursive `children`:
        {"type": "mcq", "prompt": "...", "choices": ["A","B","C","D"],
         "answer": "B", "explanation": "..."},
        {"type": "truefalse", "prompt": "...", "answer": "True", "explanation": "..."},
-       {"type": "short", "prompt": "...", "answer": "...", "explanation": "..."}
+       {"type": "short", "prompt": "...", "answer": "...", "explanation": "..."},
+       {"type": "short", "grade": "exact", "prompt": "7 × 8 = ?", "answer": "56",
+        "choices": [], "explanation": "..."}   # typed + auto-graded; choices = alt answers
      ],
      "children": [ ...recurse to any depth... ]}    # optional
   ]
@@ -52,11 +54,18 @@ def _normalise(q):
         if answer not in choices:  # ensure the answer is present verbatim
             match = next((c for c in choices if c.lower() == answer.lower()), None)
             answer = match if match else (choices.append(answer) or answer)
-    else:  # short
-        choices = []
+    grade_mode = "self"
+    if qtype == "short":
+        if str(q.get("grade", "")).strip().lower() == "exact":
+            # Auto-graded typed answer; `choices` (if any) are extra accepted
+            # spellings alongside `answer`.
+            grade_mode = "exact"
+        else:
+            choices = []
     return {
         "type": qtype, "prompt": prompt, "choices": choices,
         "answer": answer, "explanation": str(q.get("explanation", "")).strip(),
+        "grade_mode": grade_mode,
     }, None
 
 
@@ -145,10 +154,11 @@ def _import_nodes(conn, parent_id, root_id, nodes, stats):
                 stats["skipped_dupe"] += 1
                 continue
             conn.execute(
-                """INSERT INTO questions (chapter_id, type, prompt, choices, answer, explanation, source_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO questions (chapter_id, type, prompt, choices, answer, explanation,
+                                            source_id, grade_mode)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (node_id, q["type"], q["prompt"], json.dumps(q["choices"]),
-                 q["answer"], q["explanation"], source_id),
+                 q["answer"], q["explanation"], source_id, q["grade_mode"]),
             )
             existing_prompts.add(q["prompt"])
             stats["questions"] += 1

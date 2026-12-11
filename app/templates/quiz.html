@@ -20,12 +20,17 @@
   <a class="quiz-prev muted small" href="/quiz/{{ session.id }}/f/{{ idx - 1 }}"
      hx-get="/quiz/{{ session.id }}/f/{{ idx - 1 }}" title="Review the one you just answered">← Previous question</a>
   {% endif %}
-  <span class="pill type-{{ q.type }}">{{ q.type }}</span>
-  <h2 class="prompt">{{ q.prompt }}</h2>
+  {% set exact = q.type == 'short' and q.grade_mode == 'exact' %}
+  <div class="row-between">
+    <span class="pill type-{{ q.type }}">{{ 'typed' if exact else q.type }}</span>
+    {% if exact %}<span class="stopwatch" data-stopwatch aria-live="off">0.0s</span>{% endif %}
+  </div>
+  <h2 class="prompt{{ ' prompt-drill' if exact }}">{{ q.prompt }}</h2>
 
   {% if q.type in ['mcq', 'truefalse'] %}
   <form method="post" action="/quiz/{{ session.id }}/q/{{ idx }}" class="stack"
-        hx-post="/quiz/{{ session.id }}/q/{{ idx }}">
+        hx-post="/quiz/{{ session.id }}/q/{{ idx }}" data-timed>
+    <input type="hidden" name="elapsed_ms" class="elapsed-ms" value="">
     <div class="choice-list">
       {% for c in q.choices %}
       <label class="choice-option">
@@ -39,10 +44,27 @@
     </div>
   </form>
 
+  {% elif exact %}
+  {# Drill: type the answer, Enter submits, auto-graded by text match. A correct
+     answer goes straight to the next question, so it runs like flash cards. #}
+  <form method="post" action="/quiz/{{ session.id }}/q/{{ idx }}" class="stack" id="exact-form"
+        hx-post="/quiz/{{ session.id }}/q/{{ idx }}" data-timed>
+    <input type="hidden" name="elapsed_ms" class="elapsed-ms" value="">
+    <input type="text" name="answer" class="exact-answer" required
+           {% if q.answer.lstrip('-').isdigit() %}inputmode="numeric" pattern="-?[0-9]*"{% endif %}
+           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           aria-label="Your answer">
+    <div class="actions">
+      <button type="submit" class="primary" id="submit-answer">Submit</button>
+      <button type="submit" class="btn danger" name="dont_know" value="1" formnovalidate>I don't know</button>
+    </div>
+  </form>
+
   {% else %}
   {# Short answer: self-graded flashcard. Type your answer, reveal, then grade. #}
   <form method="post" action="/quiz/{{ session.id }}/q/{{ idx }}" class="stack" id="short-form"
-        hx-post="/quiz/{{ session.id }}/q/{{ idx }}">
+        hx-post="/quiz/{{ session.id }}/q/{{ idx }}" data-timed>
+    <input type="hidden" name="elapsed_ms" class="elapsed-ms" value="">
     <label>Your answer
       <textarea name="answer" rows="2" placeholder="Type your answer, then reveal"></textarea>
     </label>

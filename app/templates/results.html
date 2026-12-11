@@ -8,6 +8,7 @@
 <div class="score-banner {{ 'good' if pct >= 80 else ('ok' if pct >= 50 else 'low') }}">
   <span class="big" id="score">{{ correct }}/{{ total }}</span>
   <span>{{ pct }}%</span>
+  {% if avg_ms %}<span class="answer-time" id="avg-time">⏱ {{ '%.1f'|format(avg_ms / 1000) }}s avg</span>{% endif %}
   <span class="muted">{{ session.label }}</span>
 </div>
 {% if unanswered %}<p class="muted">{{ unanswered }} not answered.</p>{% endif %}
@@ -36,8 +37,8 @@
 {% for r in rows %}
 <div class="card result-row {{ 'correct-row' if r.answered and r.is_correct else ('wrong-row' if r.answered else '') }}">
   <div class="row-between">
-    <span class="pill type-{{ r.type }}">{{ r.type }}</span>
-    <span>{{ '✓' if (r.answered and r.is_correct) else ('✗' if r.answered else '—') }}</span>
+    <span class="pill type-{{ r.type }}">{{ 'typed' if (r.type == 'short' and r.grade_mode == 'exact') else r.type }}</span>
+    <span>{% if r.elapsed_ms %}<span class="muted answer-time">{{ '%.1f'|format(r.elapsed_ms / 1000) }}s</span> {% endif %}{{ '✓' if (r.answered and r.is_correct) else ('✗' if r.answered else '—') }}</span>
   </div>
   <p class="prompt">{{ r.prompt }}</p>
   {% if not r.answered %}
