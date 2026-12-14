@@ -121,7 +121,7 @@
       <div class="row-between">
         <h2>Struggle questions</h2>
         {% if not scope_user %}
-        <form method="post" action="/analytics/ai-review">
+        <form method="post" action="/analytics/ai-review" data-ai-wait>
           <button type="submit" class="btn">✨ AI review these</button>
         </form>
         {% endif %}

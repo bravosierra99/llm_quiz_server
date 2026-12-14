@@ -178,6 +178,17 @@ def _node_ancestors(conn, node_id):
     return [dict(r) for r in rows]
 
 
+@app.get("/model-status")
+def model_status(request: Request):
+    """What the shared house model is doing, for the 'please wait' line on AI
+    actions. The backend relays llm-gateway's LAN-only /status (cached 1 s);
+    empty {} when the gateway isn't in use or can't be reached."""
+    user, redirect = require_user(request)
+    if redirect:
+        return JSONResponse({}, status_code=401)
+    return JSONResponse(ai.model_status())
+
+
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
     """Home dashboard: what to do next and how you're doing. Subject management

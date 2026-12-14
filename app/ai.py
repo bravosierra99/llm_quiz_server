@@ -13,6 +13,10 @@ import json
 import os
 import re
 
+import threading
+import time
+from urllib.parse import urlsplit
+
 import httpx
 
 AI_BASE_URL = os.environ.get("AI_BASE_URL", "http://localhost:1234/v1").rstrip("/")
@@ -25,6 +29,13 @@ AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "180"))  # local models run ~1-2
 # ~7.5 min alone, longer when the tutor's model shares memory — hence 30 min.
 AI_GUIDE_MODEL = os.environ.get("AI_GUIDE_MODEL", AI_MODEL)
 AI_GUIDE_TIMEOUT = float(os.environ.get("AI_GUIDE_TIMEOUT", "1800"))
+
+# llm-gateway status board: same origin as the base URL (http://gw:3115/quiz/v1 ->
+# http://gw:3115/status). Pointed straight at LM Studio there is no /status, so
+# model_status() just returns {} and the UI shows nothing extra.
+_u = urlsplit(AI_BASE_URL)
+AI_STATUS_URL = os.environ.get("AI_STATUS_URL", f"{_u.scheme}://{_u.netloc}/status")
+AI_ROUTE = os.environ.get("AI_ROUTE", "quiz")
 
 VALID_TYPES = {"mcq", "truefalse", "short"}
 
@@ -139,8 +150,12 @@ def _clean_question(raw):
     }, None
 
 
-def _chat(messages, model=None, timeout=None):
+def _chat(messages, model=None, timeout=None, task=None):
+    # X-LLM-Task names the JOB for the gateway's status board — a fixed string,
+    # never quiz content or a learner's name.
     headers = {"Content-Type": "application/json"}
+    if task:
+        headers["X-LLM-Task"] = task
     if AI_API_KEY:
         headers["Authorization"] = f"Bearer {AI_API_KEY}"
     payload = {
@@ -171,7 +186,7 @@ def generate_questions(mode, topic, source_text, num_questions, difficulty, type
     last_err = None
     for _attempt in range(2):  # one retry on hard parse failure
         try:
-            raw_text = _chat(messages)
+            raw_text = _chat(messages, task="generate questions")
         except (httpx.HTTPError, KeyError, IndexError) as e:
             return {"ok": False, "questions": [], "dropped": [], "error": f"AI request failed: {e}"}
         try:
@@ -244,7 +259,7 @@ def review_results(weak_rows):
         {"role": "user", "content": user_prompt},
     ]
     try:
-        text = _chat(messages)
+        text = _chat(messages, task="review results")
     except (httpx.HTTPError, KeyError, IndexError) as e:
         return {"ok": False, "text": "", "error": f"AI request failed: {e}"}
     return {"ok": True, "text": (text or "").strip(), "error": ""}
@@ -317,7 +332,7 @@ def tutor(context_block, history, user_message):
     ]
     messages.extend({"role": m["role"], "content": m["content"]} for m in history)
     messages.append({"role": "user", "content": user_message})
-    return (_chat(messages) or "").strip()
+    return (_chat(messages, task="tutor reply") or "").strip()
 
 
 GUIDE_SYSTEM = """You write study guides for a small family quiz app. Output ONLY a \
@@ -360,7 +375,8 @@ def write_guide(topic, note, kb_text, search_text):
         {"role": "user", "content": "\n\n".join(parts)},
     ]
     try:
-        text = _chat(messages, model=AI_GUIDE_MODEL, timeout=AI_GUIDE_TIMEOUT)
+        text = _chat(messages, model=AI_GUIDE_MODEL, timeout=AI_GUIDE_TIMEOUT,
+                     task="write study guide")
     except (httpx.HTTPError, KeyError, IndexError) as e:
         return {"ok": False, "text": "", "error": f"AI request failed: {e}"}
     return {"ok": True, "text": text or "", "error": None}
@@ -389,7 +405,7 @@ def verify_and_fix(question, context, kb_text, search_text):
     ]
     # One retry on a hard parse failure — local models often wrap JSON in prose.
     for attempt in range(2):
-        raw = _chat(messages)        # may raise httpx.HTTPError -> job error
+        raw = _chat(messages, task="verify flagged question")  # may raise httpx.HTTPError -> job error
         try:
             return _extract_json_object(raw)
         except ValueError:
@@ -399,3 +415,59 @@ def verify_and_fix(question, context, kb_text, search_text):
                                  "Reply with ONLY the JSON object, no prose and no code fences."})
             else:
                 raise
+
+
+# --------------------------------------------------------------------------
+# Model status (llm-gateway /status), relayed to the browser by the backend —
+# browsers can't reach the LAN-only gateway. Cached 1 s behind a lock so any
+# number of waiting tabs make at most one gateway request per second.
+# --------------------------------------------------------------------------
+_status_lock = threading.Lock()
+_status_cache = (0.0, {})
+
+
+def _summarize_status(raw):
+    """Reduce the gateway's /status to what the UI needs: who holds the model,
+    in what phase, and our own place in the queue. Never anything else."""
+    reqs = raw.get("requests") or []
+    active = raw.get("active") or next((r for r in reqs if r.get("state") == "active"), None)
+    ours = next((r for r in reqs if r.get("route") == AI_ROUTE), None)
+    out = {"busy": bool(raw.get("busy"))}
+    if active:
+        out["active"] = {"route": active.get("route"), "task": active.get("task") or "",
+                         "phase": active.get("phase") or "", "secs": int(active.get("total_s") or 0),
+                         "ours": active.get("route") == AI_ROUTE}
+    if ours and ours.get("state") == "queued" and (not active or ours.get("id") != active.get("id")):
+        out["queued"] = {"ahead": int(ours.get("ahead") or 0), "secs": int(ours.get("total_s") or 0)}
+    out["text"] = _status_text(out)
+    return out
+
+
+def _status_text(s):
+    a, q = s.get("active"), s.get("queued")
+    if q and a and not a["ours"]:
+        return f"Waiting: {a['route']} is using the model ({a['phase'] or 'busy'}, {a['secs']} s)"
+    if q:
+        return f"Waiting in line ({q['ahead']} ahead, {q['secs']} s)"
+    if a and a["ours"]:
+        phase = a["phase"] if a["phase"] not in ("", "waiting") else "busy"
+        return f"Working… ({phase}, {a['secs']} s)"
+    if a:
+        return f"Waiting: {a['route']} is using the model ({a['phase'] or 'busy'}, {a['secs']} s)"
+    return ""
+
+
+def model_status():
+    global _status_cache
+    with _status_lock:
+        ts, val = _status_cache
+        if time.monotonic() - ts < 1.0:
+            return val
+        try:
+            r = httpx.get(AI_STATUS_URL, timeout=2.0)
+            r.raise_for_status()
+            val = _summarize_status(r.json())
+        except Exception:  # noqa: BLE001 - no gateway / down / odd JSON: show nothing
+            val = {}
+        _status_cache = (time.monotonic(), val)
+        return val

@@ -37,6 +37,20 @@
     return p; // so callers can update the text later (the thinking placeholder)
   }
 
+  // Status line under a pending bubble (who's using the shared model).
+  function statusUnder(node) {
+    // tutor.js loads before base.js (which defines watchModelStatus), and the
+    // seed call fires at load — so start the poller a tick later.
+    var line = document.createElement('p'), stop = null, done = false;
+    line.className = 'muted small model-status';
+    line.hidden = true;
+    node.insertAdjacentElement('afterend', line);
+    setTimeout(function () {
+      if (!done && window.watchModelStatus) stop = window.watchModelStatus(line);
+    }, 0);
+    return function () { done = true; if (stop) stop(); line.remove(); };
+  }
+
   form.addEventListener('submit', function (e) {
     var msg = textarea.value.trim();
     if (!msg) return; // let the browser's required-validation handle it
@@ -49,6 +63,7 @@
     bubble('user', msg);
     var pending = bubble('assistant', 'Thinking…');
     pending.classList.add('tutor-pending');
+    var stopStatus = statusUnder(pending);
 
     var body = new URLSearchParams();
     body.set('message', msg);
@@ -69,6 +84,7 @@
       pending.textContent = 'I couldn’t reach the tutor right now. Please try again in a moment.';
       pending.classList.remove('tutor-pending');
     }).then(function () {
+      stopStatus();
       button.disabled = false;
       button.textContent = 'Ask →';
       pending.scrollIntoView({block: 'nearest'});
@@ -92,6 +108,7 @@
     bubble('user', seed.dataset.intent);
     var seeding = bubble('assistant', 'Thinking…');
     seeding.classList.add('tutor-pending');
+    var stopSeedStatus = statusUnder(seeding);
 
     var sbody = new URLSearchParams();
     sbody.set('mode', seed.dataset.mode);
@@ -114,6 +131,6 @@
     }).catch(function () {
       seeding.textContent = 'I couldn’t reach the tutor right now. Please reload to try again.';
       seeding.classList.remove('tutor-pending');
-    });
+    }).then(function () { stopSeedStatus(); });
   }
 })();

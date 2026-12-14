@@ -87,3 +87,38 @@ document.addEventListener('submit', function (e) {
 }, true);
 window.freezeQuizTimer = freezeQuizTimer;
 window.startQuizTimer = startQuizTimer;
+
+// Model status while waiting on AI work. The house model is shared (other apps
+// use it too), so a long wait is often someone else's job. Polls OUR backend's
+// /model-status (which relays the LAN-only gateway board) every 2 s and writes a
+// one-line explanation into `el`. Returns a stop() function. Shows nothing when
+// the gateway has nothing to say.
+window.watchModelStatus = function (el) {
+  var stopped = false, timer = null;
+  function tick() {
+    if (stopped) return;
+    fetch('/model-status', {headers: {'Accept': 'application/json'}})
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .catch(function () { return {}; })
+      .then(function (s) {
+        if (stopped) return;
+        el.textContent = (s && s.text) || '';
+        el.hidden = !el.textContent;
+        timer = setTimeout(tick, 2000);
+      });
+  }
+  tick();
+  return function () { stopped = true; clearTimeout(timer); el.hidden = true; };
+};
+
+// Full-page AI posts (generate, why-wrong, teach me, AI review): mark the form
+// with data-ai-wait and a status line appears under it while the page loads.
+document.addEventListener('submit', function (e) {
+  var form = e.target;
+  if (!form.hasAttribute || !form.hasAttribute('data-ai-wait') || e.defaultPrevented) return;
+  var line = document.createElement('p');
+  line.className = 'muted small model-status';
+  line.hidden = true;
+  form.insertAdjacentElement('afterend', line);
+  window.watchModelStatus(line);
+});
